@@ -1,0 +1,634 @@
+!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>정종청 가족 졸라맨 피하기!</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100vh;
+    font-family: 'Arial', sans-serif;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+  }
+  #hud {
+    width: 100%;
+    max-width: 480px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    color: #fff;
+    font-size: 14px;
+  }
+  #score-display { font-size: 18px; font-weight: bold; color: #ffd700; }
+  #hi-display { font-size: 13px; color: #aaa; }
+  #level-display { font-size: 13px; color: #7fc6ff; }
+  canvas {
+    display: block;
+    width: 100%;
+    max-width: 480px;
+    border-radius: 12px;
+    border: 2px solid #333;
+  }
+  #mobile-controls {
+    display: flex;
+    gap: 12px;
+    margin-top: 10px;
+    width: 100%;
+    max-width: 480px;
+    justify-content: space-between;
+    padding: 0 8px;
+  }
+  .btn-row { display: flex; gap: 8px; }
+  .ctrl-btn {
+    background: rgba(255,255,255,0.15);
+    border: 2px solid rgba(255,255,255,0.3);
+    border-radius: 12px;
+    color: #fff;
+    font-size: 22px;
+    width: 64px;
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    active: background rgba(255,255,255,0.3);
+  }
+  .ctrl-btn:active { background: rgba(255,255,255,0.35); transform: scale(0.94); }
+  #jump-btn {
+    width: 100px;
+    background: rgba(255,200,0,0.2);
+    border-color: rgba(255,200,0,0.5);
+    font-size: 28px;
+  }
+  #credit {
+    margin-top: 8px;
+    font-size: 11px;
+    color: #555;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+ 
+<div id="hud">
+  <span>❤️ <span id="lives-val">3</span></span>
+  <span id="score-display">점수: <span id="score-val">0</span></span>
+  <span id="level-display">레벨 <span id="level-val">1</span></span>
+  <span id="hi-display">최고: <span id="hi-val">0</span></span>
+</div>
+ 
+<canvas id="canvas"></canvas>
+ 
+<div id="mobile-controls">
+  <div class="btn-row">
+    <div class="ctrl-btn" id="left-btn">◀</div>
+    <div class="ctrl-btn" id="right-btn">▶</div>
+  </div>
+  <div class="ctrl-btn" id="jump-btn">점프!</div>
+</div>
+ 
+<div id="credit">🎮 개발자: 정종청 | 우리 가족 전용 게임</div>
+ 
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+ 
+// 캔버스 사이즈
+const W = 480, H = 420;
+canvas.width = W;
+canvas.height = H;
+ 
+const GROUND = H - 70;
+ 
+// 가족 선택 (시작화면에서 선택)
+const FAMILY = [
+  { name: '정종청', emoji: '👨', color: '#4a9eff', role: '아빠(개발자)' },
+  { name: '우서연', emoji: '👩', color: '#ff6eb4', role: '엄마' },
+  { name: '정윤슬', emoji: '👧', color: '#ff9f43', role: '딸' },
+  { name: '정예한', emoji: '👦', color: '#54e346', role: '아들' },
+  { name: '정주한', emoji: '👶', color: '#a29bfe', role: '아들' },
+];
+ 
+let selectedChar = 0;
+let state = 'select'; // select, playing, dead
+let score = 0, hiScore = 0, frame = 0, level = 1;
+let lives = 3;
+ 
+const player = {
+  x: 80, y: GROUND, w: 30, h: 54,
+  vx: 0, vy: 0, onGround: true,
+  speed: 5.5, jumpPower: -15,
+  invincible: 0
+};
+ 
+let obstacles = [];
+let particles = [];
+let spawnTimer = 0;
+let bgStars = [];
+ 
+// 별 생성
+for (let i = 0; i < 40; i++) {
+  bgStars.push({ x: Math.random()*W, y: Math.random()*(GROUND-20), r: Math.random()*1.5+0.5, twinkle: Math.random()*Math.PI*2 });
+}
+ 
+// 키 입력
+const keys = {};
+document.addEventListener('keydown', e => { keys[e.code] = true; e.preventDefault(); });
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+ 
+// 버튼 입력
+const leftBtn = document.getElementById('left-btn');
+const rightBtn = document.getElementById('right-btn');
+const jumpBtn = document.getElementById('jump-btn');
+ 
+function addBtnListeners(btn, downFn, upFn) {
+  btn.addEventListener('touchstart', e => { e.preventDefault(); downFn(); }, {passive:false});
+  btn.addEventListener('touchend', e => { e.preventDefault(); upFn(); }, {passive:false});
+  btn.addEventListener('mousedown', downFn);
+  btn.addEventListener('mouseup', upFn);
+}
+ 
+const btnState = { left: false, right: false };
+addBtnListeners(leftBtn, () => btnState.left=true, () => btnState.left=false);
+addBtnListeners(rightBtn, () => btnState.right=true, () => btnState.right=false);
+jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); doJump(); }, {passive:false});
+jumpBtn.addEventListener('mousedown', () => doJump());
+ 
+canvas.addEventListener('click', () => {
+  if (state === 'dead') startGame();
+});
+ 
+function doJump() {
+  if (state === 'playing' && player.onGround) {
+    player.vy = player.jumpPower;
+    player.onGround = false;
+  }
+  if (state === 'dead') startGame();
+}
+ 
+function startGame() {
+  state = 'playing';
+  score = 0; frame = 0; level = 1; lives = 3;
+  obstacles = []; particles = []; spawnTimer = 0;
+  player.x = 80; player.y = GROUND;
+  player.vx = 0; player.vy = 0;
+  player.onGround = true; player.invincible = 0;
+  document.getElementById('lives-val').textContent = '3';
+}
+ 
+function spawnObstacle() {
+  const types = ['rock', 'arrow', 'bomb', 'spike', 'fast'];
+  // 레벨 높을수록 어려운 장애물 등장
+  let pool = ['rock'];
+  if (level >= 2) pool.push('arrow', 'fast');
+  if (level >= 3) pool.push('bomb', 'spike');
+  if (level >= 5) pool = types;
+ 
+  const t = pool[Math.floor(Math.random() * pool.length)];
+  const fromLeft = Math.random() < 0.5;
+  const baseSpeed = 3.5 + level * 0.7 + Math.random() * 1.5;
+  const speed = baseSpeed * (fromLeft ? 1 : -1);
+ 
+  let o = { type: t, alive: true, vx: speed, vy: 0 };
+ 
+  switch(t) {
+    case 'rock':
+      o.x = fromLeft ? -50 : W+50; o.y = GROUND; o.w = 30; o.h = 26; break;
+    case 'arrow':
+      o.x = fromLeft ? -60 : W+60;
+      o.y = GROUND - 20 - Math.random()*100;
+      o.w = 50; o.h = 18;
+      o.vx = speed * 1.3;
+      break;
+    case 'bomb':
+      o.x = fromLeft ? -40 : W+40; o.y = GROUND - 10; o.w = 32; o.h = 32;
+      o.vy = -(6 + Math.random()*4); break;
+    case 'spike':
+      o.x = fromLeft ? -40 : W+40; o.y = GROUND; o.w = 22; o.h = 34; break;
+    case 'fast':
+      o.x = fromLeft ? -60 : W+60;
+      o.y = GROUND - Math.random()*120;
+      o.w = 38; o.h = 16;
+      o.vx = speed * 1.8;
+      break;
+  }
+  obstacles.push(o);
+}
+ 
+function addParticles(x, y, color) {
+  for (let i = 0; i < 14; i++) {
+    particles.push({
+      x, y, vx: (Math.random()-0.5)*8, vy: -Math.random()*7 - 1,
+      life: 35, maxLife: 35, color, size: Math.random()*5+2
+    });
+  }
+}
+ 
+function update() {
+  if (state !== 'playing') return;
+  frame++;
+  score = Math.floor(frame / 3);
+  level = 1 + Math.floor(score / 150);
+  if (level > 10) level = 10;
+ 
+  document.getElementById('score-val').textContent = score;
+  document.getElementById('level-val').textContent = level;
+ 
+  // 이동
+  const movingLeft = keys['ArrowLeft'] || keys['KeyA'] || btnState.left;
+  const movingRight = keys['ArrowRight'] || keys['KeyD'] || btnState.right;
+  if (movingLeft) player.vx = -player.speed;
+  else if (movingRight) player.vx = player.speed;
+  else player.vx *= 0.65;
+ 
+  if ((keys['Space'] || keys['ArrowUp'] || keys['KeyW']) && player.onGround) {
+    player.vy = player.jumpPower;
+    player.onGround = false;
+  }
+ 
+  player.vy += 0.75;
+  player.x += player.vx;
+  player.y += player.vy;
+ 
+  if (player.y >= GROUND) { player.y = GROUND; player.vy = 0; player.onGround = true; }
+  player.x = Math.max(8, Math.min(W - player.w - 8, player.x));
+  if (player.invincible > 0) player.invincible--;
+ 
+  // 스폰
+  spawnTimer++;
+  const spawnRate = Math.max(28, 70 - level * 5);
+  if (spawnTimer >= spawnRate) { spawnObstacle(); spawnTimer = 0; }
+ 
+  // 장애물 업데이트
+  for (const o of obstacles) {
+    o.x += o.vx;
+    if (o.type === 'bomb') {
+      o.vy += 0.55;
+      o.y += o.vy;
+      if (o.y >= GROUND) { o.y = GROUND; o.vy *= -0.55; }
+    }
+    if (o.x < -100 || o.x > W + 100) o.alive = false;
+ 
+    if (player.invincible === 0) {
+      const px = player.x + 5, py = player.y + 8;
+      const pw = player.w - 10, ph = player.h - 8;
+      if (px < o.x + o.w && px+pw > o.x && py < o.y + o.h && py+ph > o.y) {
+        lives--;
+        player.invincible = 100;
+        addParticles(player.x+15, player.y+20, '#ff4444');
+        document.getElementById('lives-val').textContent = lives;
+        if (lives <= 0) {
+          state = 'dead';
+          if (score > hiScore) { hiScore = score; document.getElementById('hi-val').textContent = hiScore; }
+        }
+      }
+    }
+  }
+  obstacles = obstacles.filter(o => o.alive);
+ 
+  for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += 0.25; p.life--; }
+  particles = particles.filter(p => p.life > 0);
+}
+ 
+// ---- 그리기 ----
+function drawBg() {
+  // 하늘 그라데이션 (캔버스용)
+  const grad = ctx.createLinearGradient(0, 0, 0, GROUND);
+  grad.addColorStop(0, '#0f0c29');
+  grad.addColorStop(1, '#302b63');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+ 
+  // 별
+  for (const s of bgStars) {
+    s.twinkle += 0.04;
+    const alpha = 0.5 + 0.5 * Math.sin(s.twinkle);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+ 
+  // 땅
+  const groundGrad = ctx.createLinearGradient(0, GROUND+54, 0, H);
+  groundGrad.addColorStop(0, '#2d5016');
+  groundGrad.addColorStop(1, '#1a2e0a');
+  ctx.fillStyle = groundGrad;
+  ctx.fillRect(0, GROUND+54, W, H - GROUND - 54);
+ 
+  // 잔디
+  ctx.fillStyle = '#4caf50';
+  ctx.fillRect(0, GROUND+50, W, 8);
+ 
+  // 구름
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = '#fff';
+  [[80,50,50,20],[240,65,65,22],[400,40,55,18]].forEach(([cx, cy, rw, rh]) => {
+    ctx.beginPath();
+    ctx.ellipse((cx + frame*0.12) % (W+120) - 60, cy, rw, rh, 0, 0, Math.PI*2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+ 
+function drawZollaMan(x, y) {
+  const ch = FAMILY[selectedChar];
+  const blink = player.invincible > 0 && Math.floor(frame/6)%2===0;
+  ctx.globalAlpha = blink ? 0.25 : 1;
+ 
+  const cx = x + 15;
+  const col = ch.color;
+ 
+  // 머리
+  ctx.beginPath();
+  ctx.arc(cx, y + 9, 9, 0, Math.PI*2);
+  ctx.strokeStyle = col; ctx.lineWidth = 2.8; ctx.stroke();
+  ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+ 
+  // 몸통
+  ctx.strokeStyle = col; ctx.lineWidth = 2.8;
+  ctx.beginPath(); ctx.moveTo(cx, y+18); ctx.lineTo(cx, y+37); ctx.stroke();
+ 
+  // 팔
+  const arm = player.onGround ? Math.sin(frame*0.28)*10 : 0;
+  ctx.beginPath(); ctx.moveTo(cx, y+22); ctx.lineTo(cx-11+arm, y+33); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, y+22); ctx.lineTo(cx+11-arm, y+33); ctx.stroke();
+ 
+  // 다리
+  const leg = player.onGround ? Math.sin(frame*0.28)*12 : 10;
+  ctx.beginPath(); ctx.moveTo(cx, y+37); ctx.lineTo(cx-7-leg, y+54); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, y+37); ctx.lineTo(cx+7+leg, y+54); ctx.stroke();
+ 
+  // 얼굴
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc(cx-3, y+7, 1.8, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx+3, y+7, 1.8, 0, Math.PI*2); ctx.fill();
+ 
+  if (player.invincible > 50) {
+    ctx.beginPath(); ctx.arc(cx, y+12, 2.5, 0, Math.PI*2); ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.arc(cx, y+12, 3, 0.2, Math.PI-0.2); ctx.stroke();
+  }
+ 
+  // 캐릭터 이름 표시
+  ctx.globalAlpha = 1;
+  ctx.font = 'bold 11px Arial';
+  ctx.fillStyle = ch.color;
+  ctx.textAlign = 'center';
+  ctx.fillText(ch.name, cx, y - 6);
+  ctx.textAlign = 'left';
+ 
+  ctx.globalAlpha = 1;
+}
+ 
+function drawObstacle(o) {
+  switch(o.type) {
+    case 'rock':
+      ctx.fillStyle = '#888';
+      ctx.beginPath(); ctx.ellipse(o.x+15, o.y+13, 15, 13, 0, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = '#555'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#aaa';
+      ctx.beginPath(); ctx.ellipse(o.x+10, o.y+8, 5, 4, -0.3, 0, Math.PI*2); ctx.fill();
+      break;
+    case 'arrow': case 'fast':
+      const fc = o.type === 'fast' ? '#ff3333' : '#e74c3c';
+      ctx.fillStyle = fc;
+      const dir = o.vx > 0 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(o.x + (dir>0?o.w:0), o.y+9);
+      ctx.lineTo(o.x + (dir>0?o.w-18:18), o.y+1);
+      ctx.lineTo(o.x + (dir>0?o.w-18:18), o.y+17);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = fc; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(o.x + (dir>0?o.w-18:18), o.y+9);
+      ctx.lineTo(o.x + (dir>0?0:o.w), o.y+9);
+      ctx.stroke();
+      if (o.type === 'fast') {
+        ctx.fillStyle = 'rgba(255,100,0,0.5)';
+        for (let i=1; i<=3; i++) {
+          ctx.beginPath();
+          ctx.ellipse(o.x + (dir>0?o.w*0.3*i/3:o.w-o.w*0.3*i/3), o.y+9, 6, 4, 0, 0, Math.PI*2);
+          ctx.fill();
+        }
+      }
+      break;
+    case 'bomb':
+      ctx.fillStyle = '#222';
+      ctx.beginPath(); ctx.arc(o.x+16, o.y+20, 14, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = '#555'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = '#888'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(o.x+16, o.y+6); ctx.lineTo(o.x+24, o.y-6); ctx.stroke();
+      if (Math.floor(frame/3)%2===0) {
+        ctx.fillStyle = '#ffcc00';
+        ctx.beginPath(); ctx.arc(o.x+24, o.y-6, 4, 0, Math.PI*2); ctx.fill();
+      }
+      ctx.font = '18px serif';
+      ctx.fillText('💣', o.x+3, o.y+24);
+      break;
+    case 'spike':
+      ctx.fillStyle = '#c0392b';
+      for (let i=0; i<3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(o.x + 4 + i*7, o.y+34);
+        ctx.lineTo(o.x + 4 + i*7 - 5, o.y+34);
+        ctx.lineTo(o.x + 4 + i*7 - 2.5, o.y);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#922b21'; ctx.lineWidth = 1; ctx.stroke();
+      }
+      break;
+  }
+}
+ 
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = p.life / p.maxLife;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+}
+ 
+function drawSelectScreen() {
+  drawBg();
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, W, H);
+ 
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 22px Arial';
+  ctx.fillText('🎮 정종청 가족 게임!', W/2, 50);
+ 
+  ctx.font = '15px Arial';
+  ctx.fillStyle = '#ccc';
+  ctx.fillText('캐릭터를 선택하세요', W/2, 80);
+ 
+  FAMILY.forEach((ch, i) => {
+    const row = Math.floor(i / 3);
+    const col = i % 3;
+    const totalInRow = i < 3 ? Math.min(3, FAMILY.length) : FAMILY.length - 3;
+    const startX = (W - totalInRow * 130) / 2 + col * 130 + 50;
+    const y = 120 + row * 130;
+ 
+    const selected = i === selectedChar;
+    ctx.fillStyle = selected ? 'rgba(255,215,0,0.25)' : 'rgba(255,255,255,0.08)';
+    ctx.strokeStyle = selected ? '#ffd700' : 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = selected ? 2.5 : 1;
+    roundRect(ctx, startX-50, y-30, 110, 100, 12);
+    ctx.fill(); ctx.stroke();
+ 
+    ctx.font = '34px serif';
+    ctx.fillText(ch.emoji, startX, y+10);
+ 
+    ctx.font = `bold 14px Arial`;
+    ctx.fillStyle = ch.color;
+    ctx.fillText(ch.name, startX, y+40);
+ 
+    ctx.font = '11px Arial';
+    ctx.fillStyle = '#aaa';
+    ctx.fillText(ch.role, startX, y+58);
+  });
+ 
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 16px Arial';
+  ctx.fillText('▶ 시작하기', W/2, H-30);
+ 
+  ctx.textAlign = 'left';
+}
+ 
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.lineTo(x+w-r, y); ctx.arcTo(x+w, y, x+w, y+r, r);
+  ctx.lineTo(x+w, y+h-r); ctx.arcTo(x+w, y+h, x+w-r, y+h, r);
+  ctx.lineTo(x+r, y+h); ctx.arcTo(x, y+h, x, y+h-r, r);
+  ctx.lineTo(x, y+r); ctx.arcTo(x, y, x+r, y, r);
+  ctx.closePath();
+}
+ 
+function drawDeadScreen() {
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+ 
+  const ch = FAMILY[selectedChar];
+  ctx.font = '36px serif';
+  ctx.fillText(ch.emoji, W/2, H/2-80);
+ 
+  ctx.font = 'bold 28px Arial';
+  ctx.fillStyle = '#ff6b6b';
+  ctx.fillText('게임 오버!', W/2, H/2-40);
+ 
+  ctx.font = '16px Arial';
+  ctx.fillStyle = ch.color;
+  ctx.fillText(ch.name + '이(가) 쓰러졌어요 😢', W/2, H/2-10);
+ 
+  ctx.font = 'bold 20px Arial';
+  ctx.fillStyle = '#ffd700';
+  ctx.fillText('점수: ' + score, W/2, H/2+25);
+ 
+  ctx.fillStyle = '#7fc6ff';
+  ctx.font = '15px Arial';
+  ctx.fillText('최고 기록: ' + hiScore, W/2, H/2+52);
+ 
+  ctx.fillStyle = '#aaa';
+  ctx.font = '14px Arial';
+  ctx.fillText('탭하거나 클릭해서 다시 시작', W/2, H/2+85);
+ 
+  ctx.textAlign = 'left';
+}
+ 
+// 캔버스 터치 - 캐릭터 선택
+canvas.addEventListener('click', e => {
+  if (state === 'select') {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const scaleY = H / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+ 
+    FAMILY.forEach((ch, i) => {
+      const row = Math.floor(i / 3);
+      const col = i % 3;
+      const totalInRow = i < 3 ? Math.min(3, FAMILY.length) : FAMILY.length - 3;
+      const cx = (W - totalInRow * 130) / 2 + col * 130 + 50;
+      const cy = 120 + row * 130;
+      if (mx > cx-55 && mx < cx+55 && my > cy-30 && my < cy+70) {
+        selectedChar = i;
+      }
+    });
+ 
+    // 시작 버튼
+    if (my > H-50 && my < H-10) {
+      startGame();
+    }
+  }
+});
+ 
+canvas.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (state === 'select') {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const scaleY = H / rect.height;
+    const t = e.changedTouches[0];
+    const mx = (t.clientX - rect.left) * scaleX;
+    const my = (t.clientY - rect.top) * scaleY;
+ 
+    FAMILY.forEach((ch, i) => {
+      const row = Math.floor(i / 3);
+      const col = i % 3;
+      const totalInRow = i < 3 ? Math.min(3, FAMILY.length) : FAMILY.length - 3;
+      const cx = (W - totalInRow * 130) / 2 + col * 130 + 50;
+      const cy = 120 + row * 130;
+      if (mx > cx-55 && mx < cx+55 && my > cy-30 && my < cy+70) {
+        selectedChar = i;
+      }
+    });
+ 
+    if (my > H-50 && my < H-10) {
+      startGame();
+    }
+  }
+  if (state === 'dead') startGame();
+}, {passive:false});
+ 
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+ 
+  if (state === 'select') {
+    drawSelectScreen();
+    return;
+  }
+ 
+  drawBg();
+  drawParticles();
+  for (const o of obstacles) drawObstacle(o);
+  drawZollaMan(player.x, player.y);
+ 
+  if (state === 'dead') drawDeadScreen();
+}
+ 
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+ 
+loop();
+</script>
+</body>
+</html>
+ 
